@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
@@ -9,27 +10,29 @@ import (
 	"time"
 
 	"vldGorepo/internal/models"
+	"vldGorepo/internal/repository"
 )
 
 type PageData struct {
 	Title    string
 	Expenses []models.Expense
+	Expense  models.Expense
 }
 
 type Handler struct {
-	store *models.ExpenseStore
+	repo  *repository.ExpenseRepository
 	pages map[string]*template.Template
 }
 
-func New(store *models.ExpenseStore) *Handler {
+func New(repo *repository.ExpenseRepository) *Handler {
 	layout := "web/templates/layout.html"
 	pages := make(map[string]*template.Template)
-	for _, name := range []string{"expenses", "add"} {
+	for _, name := range []string{"expenses", "add", "edit"} {
 		pages[name] = template.Must(
 			template.ParseFiles(layout, "web/templates/"+name+".html"),
 		)
 	}
-	return &Handler{store: store, pages: pages}
+	return &Handler{repo: repo, pages: pages}
 }
 
 func (h *Handler) render(w http.ResponseWriter, page string, data PageData) {
@@ -39,11 +42,49 @@ func (h *Handler) render(w http.ResponseWriter, page string, data PageData) {
 	}
 }
 
+func (h *Handler) serverError(w http.ResponseWriter, err error) {
+	log.Println("ошибка:", err)
+	http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
+}
+
+func parseID(r *http.Request) (int64, error) {
+	return strconv.ParseInt(r.PathValue("id"), 10, 64)
+}
+
+func parseExpenseForm(r *http.Request) (models.Expense, error) {
+	var e models.Expense
+	if err := r.ParseForm(); err != nil {
+		return e, errors.New("Некорректный запрос")
+	}
+
+	amount, err := strconv.ParseFloat(r.FormValue("amount"), 64)
+	if err != nil || amount <= 0 {
+		return e, errors.New("Некорректная сумма")
+	}
+
+	description := strings.TrimSpace(r.FormValue("description"))
+	if description == "" {
+		return e, errors.New("Описание не может быть пустым")
+	}
+
+	date, err := time.Parse("2006-01-02", r.FormValue("date"))
+	if err != nil {
+		return e, errors.New("Некорректная дата")
+	}
+
+	e.Amount = amount
+	e.Description = description
+	e.Date = date
+	return e, nil
+}
+
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	h.render(w, "expenses", PageData{
-		Title:    "Список трат",
-		Expenses: h.store.All(),
-	})
+	expenses, err := h.repo.GetAll()
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
+	h.render(w, "expenses", PageData{Title: "Список трат", Expenses: expenses})
 }
 
 func (h *Handler) NewForm(w http.ResponseWriter, r *http.Request) {
@@ -51,34 +92,75 @@ func (h *Handler) NewForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Некорректный запрос", http.StatusBadRequest)
-		return
-	}
-
-	amount, err := strconv.ParseFloat(r.FormValue("amount"), 64)
-	if err != nil || amount <= 0 {
-		http.Error(w, "Некорректная сумма", http.StatusBadRequest)
-		return
-	}
-
-	description := strings.TrimSpace(r.FormValue("description"))
-	if description == "" {
-		http.Error(w, "Описание не может быть пустым", http.StatusBadRequest)
-		return
-	}
-
-	date, err := time.Parse("2006-01-02", r.FormValue("date"))
+	e, err := parseExpenseForm(r)
 	if err != nil {
-		http.Error(w, "Некорректная дата", http.StatusBadRequest)
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if _, err := h.repo.Create(e); err != nil {
+		h.serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/expenses", http.StatusSeeOther)
+}
 
-	h.store.Add(models.Expense{
-		Amount:      amount,
-		Description: description,
-		Date:        date,
-	})
+func (h *Handler) EditForm(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	e, err := h.repo.GetByID(id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
+	h.render(w, "edit", PageData{Title: "Редактирование траты", Expense: e})
+}
 
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	e, err := parseExpenseForm(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	e.ID = id
+
+	err = h.repo.Update(e)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/expenses", http.StatusSeeOther)
+}
+
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	err = h.repo.Delete(id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
 	http.Redirect(w, r, "/expenses", http.StatusSeeOther)
 }

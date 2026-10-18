@@ -5,16 +5,24 @@
         <th>Дата</th>
         <th>Описание</th>
         <th>Сумма</th>
+        <th>Действия</th>
     </tr>
     {{range .Expenses}}
     <tr>
         <td>{{.Date.Format "02.01.2006"}}</td>
         <td>{{.Description}}</td>
         <td>{{printf "%.2f" .Amount}}</td>
+        <td>
+            <a href="/expenses/{{.ID}}/edit">Изменить</a>
+            <form method="POST" action="/expenses/{{.ID}}/delete" style="display:inline"
+                  onsubmit="return confirm('Удалить эту трату?');">
+                <button type="submit">Удалить</button>
+            </form>
+        </td>
     </tr>
     {{else}}
     <tr>
-        <td colspan="3">Трат пока нет</td>
+        <td colspan="4">Трат пока нет</td>
     </tr>
     {{end}}
 </table>

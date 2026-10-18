@@ -4,17 +4,23 @@ import (
 	"log"
 	"net/http"
 
+	"vldGorepo/internal/database"
 	"vldGorepo/internal/handlers"
-	"vldGorepo/internal/models"
+	"vldGorepo/internal/repository"
 )
 
 func main() {
-	store := models.NewExpenseStore()
-	h := handlers.New(store)
+	db, err := database.Open("expenses.db")
+	if err != nil {
+		log.Fatal("не удалось открыть базу данных: ", err)
+	}
+	defer db.Close()
+
+	repo := repository.NewExpenseRepository(db)
+	h := handlers.New(repo)
 
 	mux := http.NewServeMux()
 
-	// статика: /static/style.css -> web/static/style.css
 	mux.Handle("GET /static/", http.StripPrefix("/static/",
 		http.FileServer(http.Dir("web/static"))))
 
@@ -24,6 +30,9 @@ func main() {
 	mux.HandleFunc("GET /expenses", h.List)
 	mux.HandleFunc("GET /expenses/new", h.NewForm)
 	mux.HandleFunc("POST /expenses", h.Create)
+	mux.HandleFunc("GET /expenses/{id}/edit", h.EditForm)
+	mux.HandleFunc("POST /expenses/{id}/update", h.Update)
+	mux.HandleFunc("POST /expenses/{id}/delete", h.Delete)
 
 	log.Println("Сервер запущен на http://localhost:8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
