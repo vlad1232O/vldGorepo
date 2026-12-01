@@ -1,0 +1,89 @@
+{{define "content"}}
+<h2>Статистика</h2>
+
+<div class="chart-box">
+    <h3>Траты по категориям</h3>
+    <label>С
+        <input type="date" id="from">
+    </label>
+    <label>По
+        <input type="date" id="to">
+    </label>
+    <button type="button" onclick="loadCategories()">Показать</button>
+    <canvas id="categoryChart"></canvas>
+</div>
+
+<div class="chart-box">
+    <h3>Траты по месяцам</h3>
+    <label>Год
+        <input type="number" id="year" min="2000" max="2100">
+    </label>
+    <button type="button" onclick="loadMonths()">Показать</button>
+    <canvas id="monthChart"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+let categoryChart = null;
+let monthChart = null;
+
+const colors = ["#e74c3c", "#3498db", "#2ecc71", "#f1c40f", "#9b59b6", "#e67e22", "#1abc9c"];
+const monthNames = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+async function loadCategories() {
+    const from = document.getElementById("from").value;
+    const to = document.getElementById("to").value;
+
+    const response = await fetch("/api/stats/by-category?from=" + from + "&to=" + to);
+    if (!response.ok) {
+        alert("Не удалось загрузить статистику по категориям");
+        return;
+    }
+    const data = await response.json();
+
+    const labels = data.map(item => item.name);
+    const values = data.map(item => item.total);
+
+    if (categoryChart) {
+        categoryChart.destroy();
+    }
+    categoryChart = new Chart(document.getElementById("categoryChart"), {
+        type: "pie",
+        data: {
+            labels: labels,
+            datasets: [{ data: values, backgroundColor: colors }]
+        }
+    });
+}
+
+async function loadMonths() {
+    const year = document.getElementById("year").value;
+
+    const response = await fetch("/api/stats/by-month?year=" + year);
+    if (!response.ok) {
+        alert("Не удалось загрузить статистику по месяцам");
+        return;
+    }
+    const data = await response.json();
+
+    if (monthChart) {
+        monthChart.destroy();
+    }
+    monthChart = new Chart(document.getElementById("monthChart"), {
+        type: "bar",
+        data: {
+            labels: monthNames,
+            datasets: [{
+                label: "Траты за " + data.year + " год",
+                data: data.totals,
+                backgroundColor: "#3498db"
+            }]
+        }
+    });
+}
+
+document.getElementById("year").value = new Date().getFullYear();
+loadCategories();
+loadMonths();
+</script>
+{{end}}
